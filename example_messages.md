@@ -133,10 +133,10 @@ ended, with `reason`:
 | `reason` | |
 | -------- | - |
 | `encrypted` | Encrypted, and encrypted calls aren't recorded |
-| `unknown_tg` | Not in the talkgroup file, and unknown talkgroups aren't recorded |
+| `unknownTg` | Not in the talkgroup file, and unknown talkgroups aren't recorded |
 | `ignored` | Marked Ignore in the talkgroup file |
-| `no_recorder` | No recorder was free |
-| `no_source` | No source covers its frequency |
+| `noRecorder` | No recorder was free |
+| `noSource` | No source covers its frequency |
 
 `mon_state` and `mon_state_type` give the same reason in Trunk Recorder's terms.
 

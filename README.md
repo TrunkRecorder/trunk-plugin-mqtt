@@ -114,8 +114,8 @@ Message fields match the Trunk Recorder plugin's [example messages](https://gith
 Trunk Recorder Pro reports some things Trunk Recorder doesn't, and these are added
 (see [example messages](example_messages.md)):
 
-- `call_ignored`: a call that wasn't recorded, with its `reason` (`encrypted`, `unknown_tg`,
-  `ignored`, `no_recorder`, `no_source`)
+- `call_ignored`: a call that wasn't recorded, with its `reason` (`encrypted`, `unknownTg`,
+  `ignored`, `noRecorder`, `noSource`)
 - `emergency`: a radio's emergency alarm, with its talkgroup
 - `systems` is sent again whenever a system's identity changes, not only at the start, so its
   retained copy has the system ID, WACN, NAC, RFSS and site

@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.0]
+
+- **Changed: `call_ignored`'s `reason` is spelled as the recorder spells it now**, in camelCase:
+  `unknownTg`, `noSource` and `noRecorder` where 0.1.9 sent `unknown_tg`, `no_source` and
+  `no_recorder` (`encrypted` and `ignored` are unchanged). A consumer that matches on these
+  values needs the new spellings; `mon_state` and `mon_state_type` are as before.
+- Built with trunk-recorder-plugin 0.19.0: needs Trunk Recorder Pro newer than v0.5.3. Unit
+  events, system kinds and why a call wasn't recorded are read as the SDK's types; the unit
+  kinds the recorder now tells that Trunk Recorder's plugin has no message for (`private_call`,
+  `position`, `alias`) aren't published, as before. Everything else published is unchanged.
+
 ## [0.1.9]
 
 - Built with trunk-recorder-plugin 0.14.0, for Trunk Recorder Pro v0.4.0. `systems` and

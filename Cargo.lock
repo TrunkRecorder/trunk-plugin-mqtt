@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "mqtt"
-version = "0.1.9"
+version = "0.2.0"
 dependencies = [
  "rumqttc",
  "rustls",
@@ -904,9 +904,9 @@ dependencies = [
 
 [[package]]
 name = "trunk-recorder-plugin"
-version = "0.14.0"
+version = "0.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8395c406ff270fbdbe805616ab25d235a825065c7dd4f764acdb69b6b328c069"
+checksum = "d422c3623a95c7997c7e91608beca203824e0cbbf8d38c58da14a1c190daad64"
 dependencies = [
  "schemars",
  "serde",
