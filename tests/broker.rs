@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use trunk_recorder_plugin::{testing, CallInfo, HostMessage, Shutdown, SiteIdentity, SiteScope, Status, SystemInfo, SystemStatus, UnitEvent};
+use trunk_recorder_plugin::{
+    testing, CallInfo, HostMessage, NotRecorded, Shutdown, SiteIdentity, SiteScope, Status, SystemInfo, SystemKind, SystemStatus, UnitEvent, UnitWhat,
+};
 
 struct Broker {
     child: Child,
@@ -112,7 +114,7 @@ fn publishes_to_a_broker() {
         ..Default::default()
     };
     let unit =
-        UnitEvent { system: 0, short_name: "sys1".into(), kind: "affiliation".into(), unit: 1234, talkgroup: Some(101), time: now, ..Default::default() };
+        UnitEvent { system: 0, short_name: "sys1".into(), what: UnitWhat::Affiliation, unit: 1234, talkgroup: Some(101), time: now, ..Default::default() };
     let status = Status {
         time: now,
         systems: vec![SystemStatus {
@@ -133,7 +135,7 @@ fn publishes_to_a_broker() {
     // A second of calls_active with the call in it.
     std::thread::sleep(Duration::from_millis(1500));
     // And a call that wasn't recorded: it only ends.
-    let skipped = CallInfo { id: 6, talkgroup: 202, recording: false, reason: Some("no_recorder".into()), ..start.clone() };
+    let skipped = CallInfo { id: 6, talkgroup: 202, recording: false, reason: Some(NotRecorded::NoRecorder), ..start.clone() };
     for m in [
         HostMessage::CallEnd(start),
         HostMessage::CallEnd(skipped),
@@ -188,7 +190,7 @@ fn publishes_to_a_broker() {
     assert_eq!(systems["instance_id"], "test");
     assert_eq!(systems["systems"][0]["sys_name"], "sys1");
     let (ignored, _) = find("tr/feeds/call_ignored");
-    assert_eq!((ignored["call"]["talkgroup"].as_u64(), ignored["call"]["reason"].as_str()), (Some(202), Some("no_recorder")));
+    assert_eq!((ignored["call"]["talkgroup"].as_u64(), ignored["call"]["reason"].as_str()), (Some(202), Some("noRecorder")));
     let (start, _) = find("tr/feeds/call_start");
     assert_eq!((start["type"].as_str(), start["call"]["talkgroup"].as_u64(), start["call"]["unit"].as_u64()), (Some("call_start"), Some(101), Some(1234)));
     let active = got.iter().filter(|(t, _, _)| t == "tr/feeds/calls_active").map(|(_, v, _)| v["calls"].as_array().map_or(0, |a| a.len())).max();
@@ -234,7 +236,7 @@ fn systems_left_out_arent_published() {
             "homeAssistant": true, "instanceId": "test", "disableSystems": ["dmr"], "disableUnits": ["sys1"], "disableAudio": ["sys1"]
         }),
     );
-    hello.systems.push(SystemInfo { index: 1, short_name: "dmr".into(), kind: "dmr".into(), config: Value::Null, ..Default::default() });
+    hello.systems.push(SystemInfo { index: 1, short_name: "dmr".into(), kind: SystemKind::Dmr, config: Value::Null, ..Default::default() });
     let mut plugin = Command::new(env!("CARGO_BIN_EXE_mqtt")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
     let mut stdin = plugin.stdin.take().unwrap();
     let out = plugin.stdout.take().unwrap();
@@ -246,7 +248,7 @@ fn systems_left_out_arent_published() {
     let unit = |system: u16, short_name: &str| UnitEvent {
         system,
         short_name: short_name.into(),
-        kind: "affiliation".into(),
+        what: UnitWhat::Affiliation,
         unit: 1234,
         talkgroup: Some(9),
         time: now,

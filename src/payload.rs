@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde_json::{json, Value};
-use trunk_recorder_plugin::{CallInfo, ConcludedCall, Status, UnitEvent};
+use trunk_recorder_plugin::{CallInfo, ConcludedCall, NotRecorded, Status, SystemKind, UnitEvent, UnitWhat};
 
 #[derive(Clone, Default)]
 struct Talkgroup {
@@ -30,7 +30,7 @@ struct Identity {
 #[derive(Default)]
 pub struct Directory {
     /// (index, short name, kind); a system's `sys_num` is its position.
-    systems: Vec<(u16, String, String)>,
+    systems: Vec<(u16, String, SystemKind)>,
     identity: HashMap<u16, Identity>,
     talkgroups: HashMap<(u16, u32), Talkgroup>,
     units: HashMap<(u16, u32), String>,
@@ -42,7 +42,7 @@ pub struct Directory {
 
 impl Directory {
     /// `systems`: (index, short name, kind), in the recorder's order.
-    pub fn new(systems: impl IntoIterator<Item = (u16, String, String)>) -> Directory {
+    pub fn new(systems: impl IntoIterator<Item = (u16, String, SystemKind)>) -> Directory {
         Directory { systems: systems.into_iter().collect(), ..Default::default() }
     }
 
@@ -62,7 +62,7 @@ impl Directory {
     /// Whether system `index` is conventional (by its kind: recorders since
     /// v0.1.16 number every system from 0, conventional ones too).
     pub fn conventional(&self, index: u16) -> bool {
-        self.systems.iter().any(|s| s.0 == index && s.2 == "conventional")
+        self.systems.iter().any(|s| s.0 == index && s.2 == SystemKind::Conventional)
     }
 
     /// Give each system (by index) its id, from `hello`.
@@ -189,17 +189,14 @@ fn state_type(s: i64) -> &'static str {
 }
 
 /// Trunk Recorder's monitoring state for why a call isn't recorded.
-fn mon_state(reason: Option<&str>) -> (i64, &'static str) {
+fn mon_state(reason: Option<NotRecorded>) -> (i64, &'static str) {
     match reason {
-        Some("unknown_tg") => (1, "UNKNOWN_TG"),
-        // Trunk Recorder Pro says "ignored".
-        Some("ignored" | "ignored_tg") => (2, "IGNORED_TG"),
-        Some("no_source") => (3, "NO_SOURCE"),
-        Some("no_recorder") => (4, "NO_RECORDER"),
-        Some("encrypted") => (5, "ENCRYPTED"),
-        Some("duplicate") => (6, "DUPLICATE"),
-        Some("superseded") => (7, "SUPERSEDED"),
-        _ => (0, "UNSPECIFIED"),
+        Some(NotRecorded::UnknownTg) => (1, "UNKNOWN_TG"),
+        Some(NotRecorded::Ignored) => (2, "IGNORED_TG"),
+        Some(NotRecorded::NoSource) => (3, "NO_SOURCE"),
+        Some(NotRecorded::NoRecorder) => (4, "NO_RECORDER"),
+        Some(NotRecorded::Encrypted) => (5, "ENCRYPTED"),
+        Some(NotRecorded::NoFrequency) | None => (0, "UNSPECIFIED"),
     }
 }
 
@@ -208,7 +205,7 @@ pub fn active_call(d: &Directory, c: &CallInfo, now: f64) -> Value {
     let start = c.start_time.floor() as i64;
     let unit = c.units.first().copied().unwrap_or(0);
     let state = if c.recording { 1 } else { 0 };
-    let (mon, mon_type) = mon_state(c.reason.as_deref());
+    let (mon, mon_type) = mon_state(c.reason);
     let audio_type = if c.analog {
         "analog"
     } else if c.tdma_slot.is_some() {
@@ -266,7 +263,7 @@ pub fn ignored_call(d: &Directory, c: &CallInfo, now: f64) -> Value {
     v["call_state"] = json!(-1);
     v["call_state_type"] = json!(state_type(-1));
     v["stop_time"] = json!(now.floor() as i64);
-    v["reason"] = json!(c.reason.as_deref().unwrap_or("unspecified"));
+    v["reason"] = json!(c.reason.map_or("unspecified", NotRecorded::key));
     v
 }
 
@@ -397,17 +394,17 @@ pub fn unit_ends(d: &Directory, c: &ConcludedCall) -> Vec<Value> {
 
 /// A unit event: its subtopic and body; None for kinds this plugin doesn't send.
 pub fn unit_event(d: &Directory, e: &UnitEvent) -> Option<(&'static str, Value)> {
-    let sub = match e.kind.as_str() {
-        "registration" => "on",
-        "deregistration" => "off",
-        "acknowledge" => "ackresp",
-        "affiliation" => "join",
-        "data_grant" => "data",
-        "answer_request" => "ans_req",
-        "location" => "location",
-        "call_alert" => "call_alert",
-        "emergency_alarm" => "emergency",
-        _ => return None,
+    let sub = match e.what {
+        UnitWhat::Registration => "on",
+        UnitWhat::Deregistration => "off",
+        UnitWhat::Acknowledge => "ackresp",
+        UnitWhat::Affiliation => "join",
+        UnitWhat::DataGrant => "data",
+        UnitWhat::AnswerRequest => "ans_req",
+        UnitWhat::Location => "location",
+        UnitWhat::CallAlert => "call_alert",
+        UnitWhat::EmergencyAlarm => "emergency",
+        UnitWhat::PrivateCall | UnitWhat::Position { .. } | UnitWhat::Alias { .. } | UnitWhat::Other => return None,
     };
     let head = json!({ "sys_num": d.sys_num(e.system), "sys_name": e.short_name, "unit": e.unit, "unit_alpha_tag": d.unit_tag(e.system, e.unit) });
     let body = match (sub, e.talkgroup) {
@@ -499,7 +496,7 @@ mod tests {
 
     fn dir() -> Directory {
         Directory {
-            systems: vec![(0, "east".into(), "p25".into()), (1, "west".into(), "p25".into()), (2, "conv".into(), "conventional".into())],
+            systems: vec![(0, "east".into(), SystemKind::P25), (1, "west".into(), SystemKind::P25), (2, "conv".into(), SystemKind::Conventional)],
             ..Default::default()
         }
     }
@@ -515,7 +512,7 @@ mod tests {
             freq_hz: 154_430_000,
             analog: true,
             recording: false,
-            reason: Some("encrypted".into()),
+            reason: Some(NotRecorded::Encrypted),
             start_time: 1_700_000_000.4,
             units: vec![7],
             ..Default::default()
@@ -576,7 +573,7 @@ mod tests {
             algid: Some(0xAA),
             key_id: Some(0x1B50),
             recording: false,
-            reason: Some("encrypted".into()),
+            reason: Some(NotRecorded::Encrypted),
             start_time: 100.0,
             ..Default::default()
         };
@@ -587,7 +584,7 @@ mod tests {
         );
         assert_eq!((v["stop_time"].as_i64(), v["length"].as_f64()), (Some(108), Some(8.5)));
         assert_eq!((v["algid"].as_i64(), v["key_id"].as_i64(), v["decrypted"].as_bool()), (Some(0xAA), Some(0x1B50), Some(false)));
-        let c = CallInfo { reason: Some("ignored".into()), encrypted: false, algid: None, key_id: None, ..c };
+        let c = CallInfo { reason: Some(NotRecorded::Ignored), encrypted: false, algid: None, key_id: None, ..c };
         let v = ignored_call(&d, &c, 101.0);
         assert_eq!((v["reason"].as_str(), v["mon_state_type"].as_str()), (Some("ignored"), Some("IGNORED_TG")));
         assert!(v.get("algid").is_none());
@@ -599,18 +596,20 @@ mod tests {
         let mut call = CallRecord { talkgroup: 5, talkgroup_tag: "Fire Disp".into(), talkgroup_group_tag: "Fire Dispatch".into(), ..Default::default() };
         call.src_list = vec![SrcEntry { src: 77, tag: "Medic 7".into(), ..Default::default() }];
         d.learn_concluded(&ConcludedCall { system: 0, call, ..Default::default() });
-        let e = UnitEvent { system: 0, short_name: "east".into(), kind: "affiliation".into(), unit: 77, talkgroup: Some(5), time: 0.0, ..Default::default() };
+        let e = UnitEvent { system: 0, short_name: "east".into(), what: UnitWhat::Affiliation, unit: 77, talkgroup: Some(5), time: 0.0, ..Default::default() };
         let (sub, v) = unit_event(&d, &e).unwrap();
         assert_eq!(sub, "join");
         assert_eq!(v["unit_alpha_tag"], "Medic 7");
         assert_eq!((v["talkgroup_alpha_tag"].as_str(), v["talkgroup_tag"].as_str()), (Some("Fire Disp"), Some("Fire Dispatch")));
-        let e = UnitEvent { kind: "call_alert".into(), unit: 3, talkgroup: Some(77), ..e };
+        let e = UnitEvent { what: UnitWhat::CallAlert, unit: 3, talkgroup: Some(77), ..e };
         let (sub, v) = unit_event(&d, &e).unwrap();
         assert_eq!((sub, v["target_unit"].as_u64(), v["target_unit_alpha_tag"].as_str()), ("call_alert", Some(77), Some("Medic 7")));
-        let e = UnitEvent { kind: "emergency_alarm".into(), unit: 77, talkgroup: Some(5), ..e };
+        let e = UnitEvent { what: UnitWhat::EmergencyAlarm, unit: 77, talkgroup: Some(5), ..e };
         let (sub, v) = unit_event(&d, &e).unwrap();
         assert_eq!((sub, v["unit_alpha_tag"].as_str(), v["talkgroup_alpha_tag"].as_str()), ("emergency", Some("Medic 7"), Some("Fire Disp")));
-        assert!(unit_event(&d, &UnitEvent { kind: "something_new".into(), ..Default::default() }).is_none());
+        for what in [UnitWhat::PrivateCall, UnitWhat::Position { lat: 1.0, lon: 2.0 }, UnitWhat::Alias { text: "E1".into() }, UnitWhat::Other] {
+            assert!(unit_event(&d, &UnitEvent { what, ..Default::default() }).is_none());
+        }
     }
 
     #[test]

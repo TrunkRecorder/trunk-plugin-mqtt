@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use trunk_recorder_plugin::{base64, topic, CallInfo, ConcludedCall, Host, Manifest, NoConfig, Outcome, Plugin, Setup, Status, UnitEvent};
+use trunk_recorder_plugin::{base64, CallInfo, ConcludedCall, Host, Manifest, NoConfig, Outcome, Plugin, Setup, Status, SystemKind, Topic, UnitEvent};
 
 use payload::Directory;
 use publisher::{unix_now, Kind, Limits, Publisher};
@@ -215,7 +215,7 @@ impl Plugin for Mqtt {
     fn manifest() -> Manifest {
         Manifest {
             name: "MQTT".into(),
-            subscribe: vec![topic::CALL_START.into(), topic::CALL_END.into(), topic::CALL_CONCLUDED.into(), topic::UNIT.into(), topic::STATUS.into()],
+            subscribe: vec![Topic::CallStart, Topic::CallEnd, Topic::CallConcluded, Topic::Unit, Topic::Status],
             ..trunk_recorder_plugin::manifest!()
         }
     }
@@ -272,7 +272,7 @@ impl Plugin for Mqtt {
         ));
         let publisher = Publisher::start(settings, limits, c.qos, &topic, &instance_id, host.clone());
 
-        let mut dir = Directory::new(setup.systems.iter().map(|s| (s.index, s.short_name.clone(), s.kind.clone())));
+        let mut dir = Directory::new(setup.systems.iter().map(|s| (s.index, s.short_name.clone(), s.kind)));
         dir.set_ids(setup.systems.iter().map(|s| (s.index, s.id)));
         let unknown = dir.disable_systems(&c.disable_systems);
         if !unknown.is_empty() {
@@ -287,7 +287,12 @@ impl Plugin for Mqtt {
         publisher.send(&topic, Kind::Retained, "config", "config", payload::config(&dir, &setup.capture_dir, &instance_id));
         if c.home_assistant {
             let controlled = |published: bool| -> Vec<String> {
-                setup.systems.iter().filter(|s| s.kind != "conventional" && dir.published(&s.short_name) == published).map(|s| s.short_name.clone()).collect()
+                setup
+                    .systems
+                    .iter()
+                    .filter(|s| s.kind != SystemKind::Conventional && dir.published(&s.short_name) == published)
+                    .map(|s| s.short_name.clone())
+                    .collect()
             };
             let (shown, hidden) = (controlled(true), controlled(false));
             let discovery = homeassistant::Discovery { prefix: &discovery_prefix, topic: &topic, instance_id: &instance_id, systems: &shown };
