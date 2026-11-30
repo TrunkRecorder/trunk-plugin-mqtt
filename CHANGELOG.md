@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.1]
+
+- Built with trunk-recorder-plugin 0.20.0, so it keeps working when a later recorder adds a kind of system,
+  a reason or a mode it doesn't know. Needs Trunk Recorder Pro newer than v0.5.3. Everything published is unchanged.
+
 ## [0.2.0]
 
 - **Changed: `call_ignored`'s `reason` is spelled as the recorder spells it now**, in camelCase:
