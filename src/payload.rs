@@ -192,11 +192,13 @@ fn state_type(s: i64) -> &'static str {
 fn mon_state(reason: Option<NotRecorded>) -> (i64, &'static str) {
     match reason {
         Some(NotRecorded::UnknownTg) => (1, "UNKNOWN_TG"),
-        Some(NotRecorded::Ignored) => (2, "IGNORED_TG"),
+        // Left out by the system's talkgroup choice, as Trunk Recorder's ignored talkgroups are.
+        Some(NotRecorded::Ignored | NotRecorded::NotPicked) => (2, "IGNORED_TG"),
         Some(NotRecorded::NoSource) => (3, "NO_SOURCE"),
         Some(NotRecorded::NoRecorder) => (4, "NO_RECORDER"),
         Some(NotRecorded::Encrypted) => (5, "ENCRYPTED"),
-        Some(NotRecorded::NoFrequency) | None => (0, "UNSPECIFIED"),
+        // Trunk Recorder has no state for these.
+        Some(NotRecorded::NoFrequency | NotRecorded::NoDecoder | NotRecorded::DecoderFailed) | None => (0, "UNSPECIFIED"),
     }
 }
 
@@ -625,6 +627,7 @@ mod tests {
                 },
                 SystemStatus { scope: SiteScope { index: 2, short_name: "conv".into(), ..Default::default() }, ..Default::default() },
             ],
+            ..Default::default()
         };
         let v = rates(&d, &s, 5.0);
         assert_eq!(v.as_array().unwrap().len(), 1);
@@ -634,7 +637,7 @@ mod tests {
     #[test]
     fn systems_take_their_identity_as_it_is_stated() {
         let mut d = dir();
-        let status = |y: SystemStatus| Status { time: 0.0, systems: vec![y] };
+        let status = |y: SystemStatus| Status { time: 0.0, systems: vec![y], ..Default::default() };
         let west = SystemStatus { scope: SiteScope { index: 1, short_name: "west".into(), ..Default::default() }, ..Default::default() };
         // Nothing stated yet: zeros, as Trunk Recorder sends them, and nothing changed.
         assert!(d.learn_identity(&status(west.clone())).is_empty());
@@ -678,7 +681,7 @@ mod tests {
             decode_rate: rate,
             ..Default::default()
         };
-        let s = Status { time: 0.0, systems: vec![site("west-a", 1, 40.0), site("west-b", 2, 20.0)] };
+        let s = Status { time: 0.0, systems: vec![site("west-a", 1, 40.0), site("west-b", 2, 20.0)], ..Default::default() };
         // Its identity is its first site's, and stays put from one status to the next.
         assert_eq!(d.learn_identity(&s), [1]);
         assert!(d.learn_identity(&s).is_empty());
@@ -710,6 +713,7 @@ mod tests {
                 SystemStatus { scope: SiteScope { index: 0, short_name: "east".into(), ..Default::default() }, decode_rate: 40.0, ..Default::default() },
                 SystemStatus { scope: SiteScope { index: 1, short_name: "west".into(), ..Default::default() }, decode_rate: 39.0, ..Default::default() },
             ],
+            ..Default::default()
         };
         assert_eq!(names(&rates(&d, &s, 1.0)), ["west"]);
         // Back again once it's no longer left out.

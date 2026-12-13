@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.2]
+
+- Built with trunk-recorder-plugin 0.23.0, made for Trunk Recorder Pro v0.7.0. A call not recorded because its
+  talkgroup isn't among those its system records (`notPicked`) has `mon_state` `IGNORED_TG`, as Trunk Recorder's
+  ignored talkgroups; one with no decoder (`noDecoder`) or whose decoding failed (`decoderFailed`) has
+  `UNSPECIFIED`. `call_ignored`'s `reason` sends them as the recorder spells them. The published decode rate is the
+  recorder's new one: messages a second on the air, and 0 once the radio has sent nothing for 10 s.
+
 ## [0.2.1]
 
 - Built with trunk-recorder-plugin 0.20.0, so it keeps working when a later recorder adds a kind of system,
