@@ -34,8 +34,6 @@ pub struct Directory {
     identity: HashMap<u16, Identity>,
     talkgroups: HashMap<(u16, u32), Talkgroup>,
     units: HashMap<(u16, u32), String>,
-    /// Short names of the systems left out: nothing of theirs is published.
-    left_out: HashSet<String>,
     /// Each system's id (by index): the same across runs and renames (0: a recorder before v0.4.0).
     ids: HashMap<u16, u32>,
 }
@@ -44,19 +42,6 @@ impl Directory {
     /// `systems`: (index, short name, kind), in the recorder's order.
     pub fn new(systems: impl IntoIterator<Item = (u16, String, SystemKind)>) -> Directory {
         Directory { systems: systems.into_iter().collect(), ..Default::default() }
-    }
-
-    /// Leave out the systems named in `names` (short names); the names no system has.
-    /// They keep their `sys_num`, so the others' don't move when the list changes.
-    pub fn disable_systems(&mut self, names: &[String]) -> Vec<String> {
-        let names: Vec<&str> = names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()).collect();
-        self.left_out = names.iter().filter(|n| self.systems.iter().any(|s| s.1 == **n)).map(|n| n.to_string()).collect();
-        names.into_iter().filter(|n| !self.left_out.contains(*n)).map(String::from).collect()
-    }
-
-    /// Whether the system named `short_name` is published (not left out).
-    pub fn published(&self, short_name: &str) -> bool {
-        !self.left_out.contains(short_name)
     }
 
     /// Whether system `index` is conventional (by its kind: recorders since
@@ -192,11 +177,11 @@ fn state_type(s: i64) -> &'static str {
 fn mon_state(reason: Option<NotRecorded>) -> (i64, &'static str) {
     match reason {
         Some(NotRecorded::UnknownTg) => (1, "UNKNOWN_TG"),
-        Some(NotRecorded::Ignored) => (2, "IGNORED_TG"),
+        Some(NotRecorded::Ignored | NotRecorded::NotPicked) => (2, "IGNORED_TG"),
         Some(NotRecorded::NoSource) => (3, "NO_SOURCE"),
         Some(NotRecorded::NoRecorder) => (4, "NO_RECORDER"),
         Some(NotRecorded::Encrypted) => (5, "ENCRYPTED"),
-        Some(NotRecorded::NoFrequency) | None => (0, "UNSPECIFIED"),
+        Some(NotRecorded::NoFrequency | NotRecorded::NoDecoder | NotRecorded::DecoderFailed) | None => (0, "UNSPECIFIED"),
     }
 }
 
@@ -423,7 +408,7 @@ pub fn rates(d: &Directory, s: &Status, interval: f64) -> Value {
     Value::Array(
         s.systems
             .iter()
-            .filter(|y| !d.conventional(y.scope.index) && d.published(&y.scope.short_name))
+            .filter(|y| !d.conventional(y.scope.index))
             .map(|y| {
                 let mut v = d.with_id(
                     y.scope.index,
@@ -447,13 +432,13 @@ pub fn rates(d: &Directory, s: &Status, interval: f64) -> Value {
 
 /// The systems (`systems`, retained).
 pub fn systems(d: &Directory) -> Value {
-    Value::Array((0..d.systems.len()).filter(|&i| d.published(&d.systems[i].1)).map(|i| system_at(d, i)).collect())
+    Value::Array((0..d.systems.len()).map(|i| system_at(d, i)).collect())
 }
 
-/// One system (`system`), as in `systems`; None for one the recorder didn't name at the start, or one left out.
+/// One system (`system`), as in `systems`; None for one the recorder didn't name at the start.
 pub fn system(d: &Directory, index: u16) -> Option<Value> {
     let i = d.systems.iter().position(|s| s.0 == index)?;
-    d.published(&d.systems[i].1).then(|| system_at(d, i))
+    Some(system_at(d, i))
 }
 
 /// The system at `sys_num` `i`, with its identity as Trunk Recorder writes it:
@@ -483,7 +468,6 @@ pub fn config(d: &Directory, capture_dir: &Path, instance_id: &str) -> Value {
         .systems
         .iter()
         .enumerate()
-        .filter(|(_, s)| d.published(&s.1))
         .map(|(i, (index, name, kind))| d.with_id(*index, json!({ "sys_num": i, "sys_name": name, "system_type": kind })))
         .collect();
     json!({ "systems": systems, "capture_dir": capture_dir.display().to_string(), "instance_id": instance_id })
@@ -625,6 +609,7 @@ mod tests {
                 },
                 SystemStatus { scope: SiteScope { index: 2, short_name: "conv".into(), ..Default::default() }, ..Default::default() },
             ],
+            ..Default::default()
         };
         let v = rates(&d, &s, 5.0);
         assert_eq!(v.as_array().unwrap().len(), 1);
@@ -634,7 +619,7 @@ mod tests {
     #[test]
     fn systems_take_their_identity_as_it_is_stated() {
         let mut d = dir();
-        let status = |y: SystemStatus| Status { time: 0.0, systems: vec![y] };
+        let status = |y: SystemStatus| Status { time: 0.0, systems: vec![y], ..Default::default() };
         let west = SystemStatus { scope: SiteScope { index: 1, short_name: "west".into(), ..Default::default() }, ..Default::default() };
         // Nothing stated yet: zeros, as Trunk Recorder sends them, and nothing changed.
         assert!(d.learn_identity(&status(west.clone())).is_empty());
@@ -678,7 +663,7 @@ mod tests {
             decode_rate: rate,
             ..Default::default()
         };
-        let s = Status { time: 0.0, systems: vec![site("west-a", 1, 40.0), site("west-b", 2, 20.0)] };
+        let s = Status { time: 0.0, systems: vec![site("west-a", 1, 40.0), site("west-b", 2, 20.0)], ..Default::default() };
         // Its identity is its first site's, and stays put from one status to the next.
         assert_eq!(d.learn_identity(&s), [1]);
         assert!(d.learn_identity(&s).is_empty());
@@ -691,29 +676,5 @@ mod tests {
         assert_eq!(r[0]["sys_id"], 4);
         // No id from an older recorder: no sys_id.
         assert!(systems(&d)[0].get("sys_id").is_none());
-    }
-
-    #[test]
-    fn systems_left_out_are_in_no_list() {
-        let mut d = dir();
-        assert_eq!(d.disable_systems(&["east".into(), " gone ".into(), "".into()]), ["gone"]);
-        assert!(!d.published("east") && d.published("west"));
-        let names = |v: &Value| v.as_array().unwrap().iter().map(|s| s["sys_name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-        assert_eq!(names(&systems(&d)), ["west", "conv"]);
-        // The others keep their sys_num.
-        assert_eq!(systems(&d)[0]["sys_num"], 1);
-        assert_eq!(names(&config(&d, Path::new("/x"), "i")["systems"]), ["west", "conv"]);
-        assert!(system(&d, 0).is_none() && system(&d, 1).is_some());
-        let s = Status {
-            time: 0.0,
-            systems: vec![
-                SystemStatus { scope: SiteScope { index: 0, short_name: "east".into(), ..Default::default() }, decode_rate: 40.0, ..Default::default() },
-                SystemStatus { scope: SiteScope { index: 1, short_name: "west".into(), ..Default::default() }, decode_rate: 39.0, ..Default::default() },
-            ],
-        };
-        assert_eq!(names(&rates(&d, &s, 1.0)), ["west"]);
-        // Back again once it's no longer left out.
-        d.disable_systems(&[]);
-        assert_eq!(names(&rates(&d, &s, 1.0)), ["east", "west"]);
     }
 }

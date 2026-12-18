@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0]
+
+- **Disable system reports is gone** (`disableSystems`). Turn the plugin off for a system on its card in Setup
+  instead: Trunk Recorder Pro (the release with plugin copies) does that for each copy of the plugin, and turns an
+  old list into those switches. A system turned off isn't told to the plugin, so the systems after it move up a
+  `sys_num`, and Home Assistant entities made for it before are no longer taken out. **Disable unit reports** and
+  **Disable audio reports** stay.
+- **A second copy of the plugin has a client ID of its own**: when **Client ID** is empty, the default for copy 2 and
+  on ends with `-<copy number>`, so two copies on one broker don't take each other's connection. The first copy's
+  is as before.
+- A call that no talkgroup pick recorded (`notPicked`) reads as `IGNORED_TG`, and one with no decoder as `UNSPECIFIED`.
+- Built with the trunk-recorder-plugin SDK 0.24.0. Needs the Trunk Recorder Pro release with plugin copies.
+
 ## [0.2.1]
 
 - Built with trunk-recorder-plugin 0.20.0, so it keeps working when a later recorder adds a kind of system,

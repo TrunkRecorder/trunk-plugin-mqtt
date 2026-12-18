@@ -16,14 +16,14 @@ use std::time::{Duration, Instant};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use trunk_recorder_plugin::{base64, CallInfo, ConcludedCall, Host, Manifest, NoConfig, Outcome, Plugin, Setup, Status, SystemKind, Topic, UnitEvent};
+use trunk_recorder_plugin::{base64, CallInfo, ConcludedCall, Host, Manifest, NoConfig, Plugin, Report, Setup, Status, SystemKind, Topic, UnitEvent};
 
 use payload::Directory;
 use publisher::{unix_now, Kind, Limits, Publisher};
 use transport::Broker;
 
 // The same for every system (one connection): systems don't override them. A
-// system is left out, or its unit activity or audio, by the lists here.
+// system's unit activity or audio is left out by the lists here.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 #[schemars(extend("x-global" = true))]
@@ -47,11 +47,6 @@ struct Config {
     /// publish it.
     #[serde(alias = "unit_topic")]
     unit_topic: String,
-    /// Disable system reports
-    ///
-    /// Disabled systems publish nothing: no calls, unit activity or audio, and no place in the active calls, rates or system lists.
-    #[schemars(extend("x-systems" = true))]
-    disable_systems: Vec<String>,
     /// Disable unit reports
     ///
     /// Disabled systems publish nothing to the unit topic.
@@ -154,7 +149,6 @@ impl Default for Config {
             broker: "tcp://localhost:1883".into(),
             topic: String::new(),
             unit_topic: String::new(),
-            disable_systems: Vec::new(),
             disable_units: Vec::new(),
             username: String::new(),
             password: String::new(),
@@ -243,7 +237,7 @@ impl Plugin for Mqtt {
         if c.mqtt_version != 3 && c.mqtt_version != 5 {
             return Err("The MQTT version is 3 (for 3.1.1) or 5.".into());
         }
-        let client_id = if c.client_id.trim().is_empty() { default_client_id(&c.broker, &topic) } else { c.client_id.trim().to_string() };
+        let client_id = if c.client_id.trim().is_empty() { default_client_id(&c.broker, &topic, setup.copy.number) } else { c.client_id.trim().to_string() };
         let instance_id = if c.instance_id.trim().is_empty() { "trunk-recorder".to_string() } else { c.instance_id.trim().to_string() };
         let heartbeat = (c.heartbeat_interval > 0).then(|| Duration::from_secs(c.heartbeat_interval.max(5)));
         let settings = transport::Settings {
@@ -274,34 +268,14 @@ impl Plugin for Mqtt {
 
         let mut dir = Directory::new(setup.systems.iter().map(|s| (s.index, s.short_name.clone(), s.kind)));
         dir.set_ids(setup.systems.iter().map(|s| (s.index, s.id)));
-        let unknown = dir.disable_systems(&c.disable_systems);
-        if !unknown.is_empty() {
-            host.warn(format!("disabled system reports: no system is named {}", unknown.join(", ")));
-        }
-        let left_out: Vec<&str> = setup.systems.iter().filter(|s| !dir.published(&s.short_name)).map(|s| s.short_name.as_str()).collect();
-        if !left_out.is_empty() {
-            host.info(format!("system reports disabled for {}", left_out.join(", ")));
-        }
         let names = |v: &[String]| v.iter().map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect::<HashSet<String>>();
         publisher.send(&topic, Kind::Retained, "systems", "systems", payload::systems(&dir));
         publisher.send(&topic, Kind::Retained, "config", "config", payload::config(&dir, &setup.capture_dir, &instance_id));
         if c.home_assistant {
-            let controlled = |published: bool| -> Vec<String> {
-                setup
-                    .systems
-                    .iter()
-                    .filter(|s| s.kind != SystemKind::Conventional && dir.published(&s.short_name) == published)
-                    .map(|s| s.short_name.clone())
-                    .collect()
-            };
-            let (shown, hidden) = (controlled(true), controlled(false));
+            let shown: Vec<String> = setup.systems.iter().filter(|s| s.kind != SystemKind::Conventional).map(|s| s.short_name.clone()).collect();
             let discovery = homeassistant::Discovery { prefix: &discovery_prefix, topic: &topic, instance_id: &instance_id, systems: &shown };
             for (t, v) in discovery.messages() {
                 publisher.send_raw(&t, Kind::Retained, serde_json::to_vec(&v).unwrap_or_default());
-            }
-            // A system left out since: an empty retained config takes its entities out of Home Assistant.
-            for t in discovery.system_topics(&hidden) {
-                publisher.send_raw(&t, Kind::Retained, Vec::new());
             }
         }
         let state = Arc::new(Mutex::new(Active { dir, calls: BTreeMap::new() }));
@@ -315,10 +289,6 @@ impl Plugin for Mqtt {
 
     fn call_start(&mut self, call: CallInfo) {
         let mut st = self.state.lock().unwrap();
-        // Not kept either: a call left out isn't among the active calls.
-        if !st.dir.published(&call.short_name) {
-            return;
-        }
         st.dir.learn_start(&call);
         if let Some(t) = self.unit_topic_for(&call.short_name) {
             if let Some(v) = payload::unit_call(&st.dir, &call) {
@@ -333,21 +303,15 @@ impl Plugin for Mqtt {
         let mut st = self.state.lock().unwrap();
         st.calls.remove(&call.id);
         // A recorded call is published once its files are written (call_concluded).
-        if !call.recording && st.dir.published(&call.short_name) {
+        if !call.recording {
             let v = payload::ignored_call(&st.dir, &call, now_f64());
             drop(st);
             self.publisher.send(&self.topic, Kind::Event, "call", "call_ignored", v);
         }
     }
 
-    fn call_concluded(&mut self, call: ConcludedCall) {
+    fn call_concluded(&mut self, call: ConcludedCall) -> Report {
         let mut st = self.state.lock().unwrap();
-        // Settled all the same, or the recorder keeps its files and counts it as failed.
-        if !st.dir.published(&call.call.short_name) {
-            drop(st);
-            self.host.call_result(&call.path, Outcome::Skipped, "system reports are disabled for its system", "");
-            return;
-        }
         st.dir.learn_concluded(&call);
         let prefer_m4a = matches!(self.audio, Some(AudioType::M4a));
         let end = payload::call_end(&st.dir, &call, prefer_m4a, unix_now());
@@ -370,17 +334,14 @@ impl Plugin for Mqtt {
         // or it keeps them and counts the call as failed after an hour. Ok shows as
         // "sent" on the dashboard; skipped means it's queued for a broker that's away.
         if self.publisher.connected() {
-            self.host.call_result(&call.path, Outcome::Ok, "", "");
+            Report::ok()
         } else {
-            self.host.call_result(&call.path, Outcome::Skipped, "queued: the broker isn't connected", "");
+            Report::skipped("queued: the broker isn't connected")
         }
     }
 
     fn unit(&mut self, event: UnitEvent) {
         let st = self.state.lock().unwrap();
-        if !st.dir.published(&event.short_name) {
-            return;
-        }
         let Some(t) = self.unit_topic_for(&event.short_name) else { return };
         if let Some((sub, v)) = payload::unit_event(&st.dir, &event) {
             self.publisher.send(&t, Kind::Event, sub, sub, v);
@@ -463,9 +424,16 @@ fn clean_topic(t: &str) -> String {
     t.trim().trim_end_matches('/').to_string()
 }
 
-/// `tr-status-<crc32 of broker/topic>`, as Trunk Recorder's plugin makes it.
-fn default_client_id(broker: &str, topic: &str) -> String {
-    format!("tr-status-{:x}", crc32(format!("{broker}/{topic}").as_bytes()))
+/// `tr-status-<crc32 of broker/topic>`, as Trunk Recorder's plugin makes it, for the first copy of the
+/// plugin; the others' end with `-<copy number>`, so two copies on one broker don't take each other's
+/// connection (a broker lets one client id be connected once).
+fn default_client_id(broker: &str, topic: &str, copy: u32) -> String {
+    let id = format!("tr-status-{:x}", crc32(format!("{broker}/{topic}").as_bytes()));
+    if copy > 1 {
+        format!("{id}-{copy}")
+    } else {
+        id
+    }
 }
 
 fn crc32(b: &[u8]) -> u32 {
@@ -495,7 +463,9 @@ mod tests {
     #[test]
     fn client_id_is_trunk_recorders() {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
-        assert_eq!(default_client_id("tcp://localhost:1883", "trunk"), format!("tr-status-{:x}", crc32(b"tcp://localhost:1883/trunk")));
+        assert_eq!(default_client_id("tcp://localhost:1883", "trunk", 1), format!("tr-status-{:x}", crc32(b"tcp://localhost:1883/trunk")));
+        // A later copy of the plugin has an id of its own; one the user typed is used as it is.
+        assert_eq!(default_client_id("tcp://localhost:1883", "trunk", 2), format!("tr-status-{:x}-2", crc32(b"tcp://localhost:1883/trunk")));
     }
 
     #[test]
@@ -517,7 +487,8 @@ mod tests {
         assert_eq!((p["qos"]["enum"].clone(), p["mqttVersion"]["enum"].clone()), (json!([0, 1, 2]), json!([3, 5])));
         assert_eq!(p["mqttVersion"]["x-enum-labels"], json!(["3.1.1", "5"]));
         assert_eq!(schema["x-global"], true);
-        assert_eq!(p["disableSystems"]["x-systems"], true);
+        assert!(p.get("disableSystems").is_none(), "the recorder's per-copy system switches do that job");
+        assert_eq!(p["disableUnits"]["x-systems"], true);
     }
 
     #[test]

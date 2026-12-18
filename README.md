@@ -36,11 +36,10 @@ and add `target/release/mqtt` with **Add from a file…**.
 | Broker | `broker` | `tcp://localhost:1883` | Broker URL with protocol and port: `tcp://`, `ssl://`, `ws://` or `wss://` |
 | Topic | `topic` | | Base topic for status messages. Required. |
 | Unit topic | `unitTopic` | | Base topic for unit activity, followed by the system's short name. Empty turns it off. |
-| Disable system reports | `disableSystems` | | Systems that publish nothing ([below](#disabling-reports-by-system)) |
 | Disable unit reports | `disableUnits` | | Systems that publish nothing to the unit topic |
 | Username | `username` | | Broker username |
 | Password | `password` | | Broker password |
-| Client ID | `clientId` | `tr-status-<crc>` | Made from the broker and topic when empty |
+| Client ID | `clientId` | `tr-status-<crc>` | Made from the broker and topic when empty; a second copy of the plugin adds `-2` (and so on), so two copies don't take each other's connection |
 | Instance ID | `instanceId` | `trunk-recorder` | Added to every message as `instance_id` |
 | QoS | `qos` | `0` | 0, 1 or 2 |
 | MQTT version | `mqttVersion` | `3` | `3` (3.1.1) or `5` |
@@ -90,19 +89,15 @@ Every message is JSON: `{"type": <subtopic>, <name>: <data>, "timestamp": <unix 
 | unitTopic/shortname | `call_alert` | | Unit-to-unit page |
 | unitTopic/shortname | `emergency` | | Emergency alarm |
 
-### Disabling reports by system
+### Leaving systems out
 
-The settings are the same for every system: there's one broker connection. To keep a system
-off the broker, tick it under **Disable system reports**. Its calls, unit activity and audio
-aren't published, and it's left out of `calls_active`, `rates`, `systems`, `system` and
-`config`. The other systems keep their `sys_num`, and the recorder's status still goes out.
-Its recorded calls are reported to the recorder as skipped, so their files aren't held.
-With Home Assistant discovery on, its entities are taken out.
+To keep a system off the broker, turn the plugin off for it: **Systems** on the plugin's card in Setup →
+Plugins (each copy of the plugin has its own). The plugin isn't told of the system at all, so nothing of it is
+published and it's left out of `calls_active`, `rates`, `systems`, `system` and `config`. The systems after it
+move up a `sys_num`, and Home Assistant entities made for it before are left as they were. (This replaces the
+plugin's own **Disable system reports**: the recorder turns an old list into its switches.)
 
-Trunk Recorder Pro v0.4.0 can also turn the plugin off for a system (**Systems** on the
-plugin's card in Setup → Plugins). The plugin then isn't told of the system at all, so the
-systems after it move up a `sys_num`, and Home Assistant entities made for it before are left
-as they were. **Disable system reports** keeps every `sys_num` and takes those entities out.
+To send some systems to another broker, add another copy of the plugin and turn each off for the others' systems.
 
 **Disable unit reports** keeps a system's calls but publishes nothing for it under the unit
 topic; **Disable audio reports** publishes its calls without `topic/audio`.
