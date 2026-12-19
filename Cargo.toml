@@ -9,7 +9,7 @@ authors = ["Taclane"]
 publish = false
 
 [dependencies]
-trunk-recorder-plugin = { git = "https://github.com/TrunkRecorder/trunk-recorder-pro", branch = "plugin-copies" }
+trunk-recorder-plugin = "0.24.0"
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
