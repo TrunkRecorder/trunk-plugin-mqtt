@@ -128,6 +128,7 @@ fn publishes_to_a_broker() {
             decode_rate: 40.0,
             ..Default::default()
         }],
+        ..Default::default()
     };
     for m in [HostMessage::Hello(hello), HostMessage::CallStart(start.clone()), HostMessage::Unit(unit), HostMessage::Status(status)] {
         stdin.write_all(line(&m).as_bytes()).unwrap();
@@ -265,7 +266,7 @@ fn systems_left_out_arent_published() {
         decode_rate: 40.0,
         ..Default::default()
     };
-    let status = Status { time: now, systems: vec![rate(0, "sys1"), rate(1, "dmr")] };
+    let status = Status { time: now, systems: vec![rate(0, "sys1"), rate(1, "dmr")], ..Default::default() };
     for m in [
         HostMessage::Hello(hello),
         HostMessage::CallStart(p25.clone()),
